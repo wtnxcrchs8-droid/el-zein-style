@@ -1,12 +1,17 @@
-const CACHE_NAME = 'salon-anas-push-v31';
+const CACHE_NAME = 'salon-anas-push-v32';
 const APP_SHELL = ['/sa-club-icon-180.png','/sa-club-icon-192.png','/sa-club-icon-512.png','/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/icon-180.png', '/admin-premium.css', '/admin-premium.js', '/customer-cards.css', '/customer-cards.js', '/appointments-premium.css', '/appointments-premium.js', '/appointments-v3.css', '/appointments-v3.js', '/push-confirm.css', '/salon-home.css', '/salon-home.js', '/salon-home-compact.css', '/salon-gold-only.css', '/salon-tabs-fix.css', '/salon-management.css', '/salon-management.js', '/admin-club.css', '/admin-club.js', '/admin-messages.css', '/admin-messages.js'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
-  self.skipWaiting();
+  // A missing optional asset must not block Web Push on a fresh install.
+  event.waitUntil(caches.open(CACHE_NAME)
+    .then(cache=>Promise.allSettled(APP_SHELL.map(path=>cache.add(path))))
+    .catch(error=>console.warn('SA Club cache unavailable:',error))
+    .then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))));
-  self.clients.claim();
+  event.waitUntil(caches.keys()
+    .then(keys=>Promise.all(keys.filter(k=>k.startsWith('salon-anas-push-') && k!==CACHE_NAME).map(k=>caches.delete(k))))
+    .catch(error=>console.warn('SA Club cache cleanup unavailable:',error))
+    .then(()=>self.clients.claim()));
 });
 self.addEventListener('fetch', event => {
   const req=event.request;
@@ -37,6 +42,14 @@ self.addEventListener('notificationclick', event => {
   let target;
   try{target=new URL(event.notification.data?.url||'/',self.location.origin)}
   catch{target=new URL('/',self.location.origin)}
-  if(target.origin !== self.location.origin) return;
+  if(target.origin !== self.location.origin) {
+    const salonHosts = new Set(['https://salon-anas-1.de','https://www.salon-anas-1.de','https://salon-anas-1.vercel.app','https://el-zein-style.vercel.app']);
+    if(!salonHosts.has(target.origin) || target.username || target.password) return;
+    const original=target;
+    target=new URL(self.location.origin);
+    target.pathname=original.pathname;
+    target.search=original.search;
+    target.hash=original.hash;
+  }
   event.waitUntil(self.clients.openWindow(target.href));
 });
