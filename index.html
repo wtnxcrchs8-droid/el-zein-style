@@ -1319,22 +1319,43 @@ d=document.createElement('dialog');d.id='saInstallGuide';d.dir=lang==='ar'?'rtl'
 d.innerHTML='<button class="sa-install-close" aria-label="Close">×</button><div class="sa-install-mark">SA</div><h2></h2><p class="sa-install-lead"></p><div class="sa-install-step"><span>1</span><div><svg viewBox="0 0 32 36" aria-hidden="true"><path d="M9 13H4v20h24V13h-5M16 24V2m-7 7 7-7 7 7"/></svg><h3></h3><p></p></div></div><div class="sa-install-step"><span>2</span><div><b class="sa-install-plus">＋</b><h3></h3><p></p></div></div><p class="sa-install-hint"></p><button class="sa-install-copy"></button><button class="sa-install-done"></button>';
 d.querySelector('h2').textContent=t[0];d.querySelector('.sa-install-lead').textContent=t[1];
 const steps=d.querySelectorAll('.sa-install-step');steps[0].querySelector('h3').textContent=android?t[10]:t[2];steps[0].querySelector('p').textContent=android?t[11]:t[3];steps[1].querySelector('h3').textContent=t[4];steps[1].querySelector('p').textContent=android?t[11]:t[5];
-d.querySelector('.sa-install-hint').textContent=android?'':t[9];d.querySelector('.sa-install-copy').textContent=t[7];d.querySelector('.sa-install-done').textContent=t[6];
+d.querySelector('.sa-install-hint').textContent=android?'':t[9]+' '+({de:'Falls „Als Web-App öffnen“ angezeigt wird, lass es eingeschaltet.',ar:'إذا ظهر خيار «فتح كتطبيق ويب»، خليه شغّال.',en:'If “Open as Web App” is shown, leave it on.'}[lang]||'Falls „Als Web-App öffnen“ angezeigt wird, lass es eingeschaltet.');d.querySelector('.sa-install-copy').textContent=t[7];d.querySelector('.sa-install-done').textContent=t[6];
 d.querySelector('.sa-install-copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);d.querySelector('.sa-install-copy').textContent=t[8]}catch{d.querySelector('.sa-install-hint').textContent=location.href}};
 d.querySelector('.sa-install-close').onclick=d.querySelector('.sa-install-done').onclick=()=>d.close();document.body.append(d);d.showModal();
 };
-if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(err=>console.warn('Service worker:',err)));}
+let pushWorkerRegistration;
+function startPushWorker(){
+  if(!pushWorkerRegistration) pushWorkerRegistration = navigator.serviceWorker.register('/sw.js')
+    .catch(error=>{pushWorkerRegistration=null;throw error});
+  return pushWorkerRegistration;
+}
+if(navigator.serviceWorker) startPushWorker().catch(err=>console.warn('Service worker:',err));
+function appleMobileDevice(){
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function needsPushHomeScreen(){
+  return appleMobileDevice() && navigator.standalone !== true &&
+    !window.matchMedia('(display-mode: standalone)').matches;
+}
+function hasCustomerPushSupport(){
+  return !!navigator.serviceWorker && 'PushManager' in window && 'Notification' in window;
+}
 
 function vapidBytes(value){
   const normal = (value + '='.repeat((4 - value.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(normal), c => c.charCodeAt(0));
 }
 async function pushRequest(action, data={}) {
-  const {data:authData} = await db.auth.getSession();
-  const bearer = authData.session?.access_token || SUPABASE_PUBLISHABLE_KEY;
+  const publicCard = typeof data.card_token === 'string' && (action==='subscribe' || action==='unsubscribe');
+  let bearer = SUPABASE_PUBLISHABLE_KEY;
+  if(!publicCard){
+    const {data:authData} = await db.auth.getSession();
+    bearer=authData.session?.access_token || bearer;
+  }
   const resp = await fetch(PUSH_FUNCTION_URL, {
-    method:'POST',
-    headers:{'Content-Type':'application/json','apikey':SUPABASE_PUBLISHABLE_KEY,'Authorization':'Bearer '+bearer},
+    method:'POST', headers:{'Content-Type':'application/json','apikey':SUPABASE_PUBLISHABLE_KEY,'Authorization':'Bearer '+bearer},
+    ...(publicCard && typeof AbortSignal.timeout==='function' ? {signal:AbortSignal.timeout(15000)} : {}),
     body:JSON.stringify({action,...data})
   });
   const result = await resp.json().catch(() => ({}));
@@ -1360,7 +1381,7 @@ function renderPublicPushState(token, subscription){
     ? '<span>✓</span>Benachrichtigungen<br>aktiviert'
     : '<span>♧</span>Benachrichtigungen<br>aktivieren';
   $('pushOffBtnPublic').classList.toggle('hidden', !subscription);
-  $('pushBtnPublic').classList.toggle('hidden', enabled);
+  $('pushBtnPublic').textContent = enabled ? 'Benachrichtigungen neu verbinden' : 'Benachrichtigungen aktivieren';
   $('pushConsentPublic').disabled = enabled;
   $('pushConsentPublic').checked = enabled;
   $('pushStatusPublic').textContent = enabled
@@ -1372,7 +1393,7 @@ async function customerPushRegistration(){
   let timeout;
   try {
     return await Promise.race([
-      navigator.serviceWorker.ready,
+      startPushWorker().then(()=>navigator.serviceWorker.ready),
       new Promise((_, reject) => {
         timeout = setTimeout(() => reject(new Error('Bitte öffne die Karte erneut und versuche es noch einmal.')), 10000);
       })
@@ -1383,44 +1404,88 @@ async function customerPushRegistration(){
 }
 
 async function updatePublicPushButtons(){
-  if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+  const needsInstall = needsPushHomeScreen();
+  $('pushBtnPublic').classList.toggle('hidden', needsInstall);
+  $('pushConsentPublic').closest('label').classList.toggle('hidden', needsInstall);
+  if(needsInstall){
+    $('pushStatusPublic').textContent = 'Öffne die Karte in Safari, füge sie als Web-App zum Home-Bildschirm hinzu und öffne das SA Club-Symbol.';
+    return;
+  }
+  if(!hasCustomerPushSupport()){
+    $('pushStatusPublic').textContent = appleMobileDevice() ? 'Für Push wird iOS/iPadOS 16.4 oder neuer benötigt.' : 'Dieser Browser unterstützt keine Push-Nachrichten.';
+    return;
+  }
   const token = new URLSearchParams(location.search).get('card');
   try {
     const reg = await customerPushRegistration();
-    renderPublicPushState(token, await reg.pushManager.getSubscription());
+    const sub = await reg.pushManager.getSubscription();
+    if(!$('pushBtnPublic').disabled) renderPublicPushState(token, sub);
   } catch(err) { console.warn('Push state:', err); }
 }
 
 async function activateCustomerPush(){
   const token = new URLSearchParams(location.search).get('card');
-  if(!token){alert('Bitte öffne zuerst den Link zu deiner Treuekarte.');return}
-  if(!$('pushConsentPublic').checked){alert('Bitte bestätige zuerst, dass du Angebote und Neuigkeiten erhalten möchtest.');return}
-  if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)){
-    alert('Push-Nachrichten werden hier nicht unterstützt. Auf dem iPhone füge die Karte zuerst über Safari zum Home-Bildschirm hinzu und öffne sie von der neuen App.');return;
+  const button = $('pushBtnPublic');
+  const status = $('pushStatusPublic');
+  if(button.disabled || disablingCustomerPush)return;
+  if(!token){status.textContent='Bitte öffne zuerst deinen persönlichen Kartenlink.';return}
+  if(needsPushHomeScreen()){
+    $('vipPushPanel').close();
+    $('installCardBtn').click();
+    return;
   }
-  const button=$('pushBtnPublic');button.disabled=true;
+  if(!hasCustomerPushSupport()){
+    status.textContent=appleMobileDevice()?'Für Push wird iOS/iPadOS 16.4 oder neuer benötigt.':'Dieser Browser unterstützt keine Push-Nachrichten.';
+    return;
+  }
+  if(!$('pushConsentPublic').checked){status.textContent='Bitte setze zuerst das Häkchen für Angebote und Neuigkeiten.';$('pushConsentPublic').focus();return}
+  button.disabled=true;
+  $('pushOffBtnPublic').disabled=true;
   try{
-    const permission=await Notification.requestPermission();
-    if(permission!=='granted'){alert('Benachrichtigungen wurden nicht erlaubt.');return}
+    // On iOS the native prompt must begin inside the user's tap, before any async setup.
+    const permission = Notification.permission==='default' ? await Notification.requestPermission() : Notification.permission;
+    if(permission!=='granted'){
+      status.textContent=permission==='denied'
+        ? 'Benachrichtigungen sind gesperrt. Erlaube sie in Einstellungen → Mitteilungen → SA Club (oder in den Website-Berechtigungen deines Browsers).'
+        : 'Keine Erlaubnis erteilt. Tippe erneut auf Aktivieren und wähle „Erlauben“.';
+      return;
+    }
+    status.textContent='Benachrichtigungen werden verbunden …';
     const reg=await customerPushRegistration();
     let sub=await reg.pushManager.getSubscription();
+    let replacedEndpoint;
     if(sub){
       const existingKey=sub.options?.applicationServerKey;
-      if(existingKey){
-        const actual=new Uint8Array(existingKey), expected=vapidBytes(VAPID_PUBLIC_KEY);
-        if(actual.length!==expected.length || actual.some((b,i)=>b!==expected[i])){
-          await sub.unsubscribe();sub=null;
-        }
+      const actual=existingKey ? new Uint8Array(existingKey) : null;
+      const expected=vapidBytes(VAPID_PUBLIC_KEY);
+      const oldKey=actual && (actual.length!==expected.length || actual.some((b,i)=>b!==expected[i]));
+      const reconnect=pushReceipt?.token===token && pushReceipt?.endpoint===sub.endpoint;
+      if(oldKey || reconnect){
+        const previousEndpoint=sub.endpoint;
+        if(reconnect) replacedEndpoint=previousEndpoint;
+        await sub.unsubscribe();
+        sub=await reg.pushManager.getSubscription();
+        if(sub?.endpoint===previousEndpoint) throw new Error('Die bisherige Verbindung konnte nicht erneuert werden. Bitte öffne SA Club erneut.');
+        rememberPushReceipt(null);
       }
     }
     if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:vapidBytes(VAPID_PUBLIC_KEY)});
     const result = await pushRequest('subscribe',{card_token:token,subscription:sub.toJSON(),consent:'marketing-v1'});
-    if(result.subscribed !== true) throw new Error('Die Anmeldung wurde nicht bestätigt. Bitte versuche es erneut.');
+    if(result.subscribed !== true) throw new Error('Die Anmeldung wurde nicht vom Server bestätigt. Bitte versuche es erneut.');
     rememberPushReceipt({token, endpoint:sub.endpoint});
     renderPublicPushState(token, sub);
-    alert('Benachrichtigungen erfolgreich aktiviert!');
-  }catch(err){alert('Aktivierung fehlgeschlagen: '+err.message)}
-  finally{button.disabled=false}
+    if(replacedEndpoint && replacedEndpoint!==sub.endpoint){
+      pushRequest('unsubscribe',{card_token:token,endpoint:replacedEndpoint})
+        .catch(()=>console.warn('SA Club could not retire an old push subscription.'));
+    }
+  }catch(err){
+    $('vipPushShortcut').innerHTML='<span>♧</span>Benachrichtigungen<br>aktivieren';
+    button.textContent='Erneut versuchen';
+    status.textContent='Aktivierung fehlgeschlagen: '+err.message;
+  }finally{
+    button.disabled=false;
+    $('pushOffBtnPublic').disabled=false;
+  }
 }
 function confirmCustomerPushDisable(){
   const dialog=$('pushDisableConfirm');
@@ -1455,7 +1520,7 @@ async function deactivateCustomerPush(){
   const token=new URLSearchParams(location.search).get('card');
   if(!token || disablingCustomerPush)return false;
   try{
-    const reg=await navigator.serviceWorker.ready;
+    const reg=await customerPushRegistration();
     const sub=await reg.pushManager.getSubscription();
     if(!sub){$('pushOffBtnPublic').classList.add('hidden');return false}
     // Every path (the main shortcut and the settings off button) must confirm first.
@@ -1696,6 +1761,7 @@ $('appleWalletBtn').onclick = async () => {
 $('vipPushShortcut').onclick=()=>{
   const dialog = $('vipPushPanel');
   if(!dialog.open) dialog.showModal();
+  if(needsPushHomeScreen()) updatePublicPushButtons();
 };
 $('vipHistoryShortcut').onclick=()=>vipShowTab('profil');
 $('vipOffersShortcut').onclick=$('vipBenefitsShortcut').onclick=()=>vipShowTab('angebote');
