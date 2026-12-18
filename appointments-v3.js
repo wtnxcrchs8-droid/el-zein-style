@@ -118,7 +118,7 @@ function drawTimes(){
  const now=inBerlin(),sameDay=selected===now.date;
  const chosen=timeInput.value.slice(0,5);
  let validChosen=false;
- for(let mins=9*60+30;mins<=18*60+30;mins+=30){
+ const dayOfWeek=utcDay(selected).getUTCDay(),lastMinute=(dayOfWeek===5||dayOfWeek===6)?19*60+30:18*60+30;\n for(let mins=9*60;mins<=lastMinute;mins+=30){
   const time=pad(Math.floor(mins/60))+":"+pad(mins%60);
   const b=document.createElement("button");
   b.type="button";b.textContent=time;b.dataset.time=time;
@@ -171,7 +171,7 @@ byId("appointmentSave")?.addEventListener("click",event=>{
  let error="";
  if(!c)error="Bitte zuerst einen Kunden auswählen.";
  else if(!validDate(d))error="Bitte Montag bis Samstag wählen.";
- else if(!t||mins<570||mins>1110||mins%30!==0)error="Bitte eine Uhrzeit zwischen 09:30 und 18:30 wählen.";
+ else if(!t||mins<540||mins>((utcDay(d).getUTCDay()===5||utcDay(d).getUTCDay()===6)?1170:1110)||mins%30!==0)error="Bitte eine Uhrzeit innerhalb der Öffnungszeiten wählen.";
  else if(d===now.date&&mins<=now.minute)error="Die gewählte Uhrzeit liegt bereits in der Vergangenheit.";
  if(error){
   event.preventDefault();event.stopImmediatePropagation();
