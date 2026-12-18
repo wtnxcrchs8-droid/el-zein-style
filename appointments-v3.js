@@ -23,7 +23,7 @@ function inBerlin(){
  return {date:pick("year")+"-"+pick("month")+"-"+pick("day"),minute:+pick("hour")*60+(+pick("minute"))};
 }
 const today=inBerlin().date;
-function openDay(s){return utcDay(s).getUTCDay()!==0}
+function openDay(s){const day=utcDay(s).getUTCDay();return day===5||day===6}
 function firstOpen(s){let x=s;while(!openDay(x))x=addDays(x,1);return x}
 let selected=dateInput.value&&dateInput.value>=today&&openDay(dateInput.value)?dateInput.value:firstOpen(today);
 let viewDate=selected,mode="week";
@@ -51,14 +51,14 @@ function drawCalendar(){
  monthTitle.textContent=new Intl.DateTimeFormat("de-DE",{timeZone:"UTC",month:"long",year:"numeric"}).format(shown);
  dates.forEach(value=>{
   if(!value){const filler=document.createElement("span");filler.className="sa10-day-empty";calendar.append(filler);return}
-  const day=utcDay(value),isSunday=day.getUTCDay()===0;
+  const day=utcDay(value),isSunday=day.getUTCDay()===0,isClosed=!openDay(value);
   const button=document.createElement("button");
   button.type="button";button.dataset.date=value;
   button.textContent=String(day.getUTCDate());
-  button.className=isSunday?"sa10-sunday":"";
+  button.className=isClosed?"sa10-sunday":"";
   button.disabled=!validDate(value);
   button.setAttribute("aria-pressed",String(value===selected));
-  button.setAttribute("aria-label",new Intl.DateTimeFormat("de-DE",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).format(day)+(isSunday?", geschlossen":""));
+  button.setAttribute("aria-label",new Intl.DateTimeFormat("de-DE",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).format(day)+(isClosed?", geschlossen":""));
   button.addEventListener("click",()=>{
    if(button.disabled)return;
    selected=value;viewDate=value;dateInput.value=value;
@@ -118,7 +118,7 @@ function drawTimes(){
  const now=inBerlin(),sameDay=selected===now.date;
  const chosen=timeInput.value.slice(0,5);
  let validChosen=false;
- for(let mins=9*60+30;mins<=18*60+30;mins+=30){
+ for(let mins=9*60+30;mins<=19*60+30;mins+=30){
   const time=pad(Math.floor(mins/60))+":"+pad(mins%60);
   const b=document.createElement("button");
   b.type="button";b.textContent=time;b.dataset.time=time;
@@ -170,8 +170,8 @@ byId("appointmentSave")?.addEventListener("click",event=>{
  const now=inBerlin(),mins=t?Number(t.slice(0,2))*60+Number(t.slice(3,5)):-1;
  let error="";
  if(!c)error="Bitte zuerst einen Kunden auswählen.";
- else if(!validDate(d))error="Bitte ein Datum von Montag bis Samstag wählen.";
- else if(!t||mins<570||mins>1110||mins%30!==0)error="Bitte eine Uhrzeit zwischen 09:30 und 18:30 wählen.";
+ else if(!validDate(d))error="Bitte Freitag oder Samstag wählen.";
+ else if(!t||mins<570||mins>1170||mins%30!==0)error="Bitte eine Uhrzeit zwischen 09:30 und 19:30 wählen.";
  else if(d===now.date&&mins<=now.minute)error="Die gewählte Uhrzeit liegt bereits in der Vergangenheit.";
  if(error){
   event.preventDefault();event.stopImmediatePropagation();
